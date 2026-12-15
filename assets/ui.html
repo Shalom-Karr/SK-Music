@@ -7282,7 +7282,7 @@ async function sbRpc(fn, args) { try { const body = JSON.stringify(args || {}); 
 // catch and returned null, i.e. reported success as failure. Callers can now trust a null.
 
 // --- session persistence ---
-function saveSession() { try { acct.session ? localStorage.setItem("zw_sb", JSON.stringify(acct.session)) : localStorage.removeItem("zw_sb"); } catch {} syncAuthCookie(); if (!acct.session) forgetDataset(); }
+function saveSession() { try { acct.session ? localStorage.setItem("zw_sb", JSON.stringify(acct.session)) : localStorage.removeItem("zw_sb"); } catch {} syncAuthCookie(); if (!acct.session) { forgetDataset(); cgWarm(); } } // cgWarm: tell the engine it is signed out now
 // Signed out (sign-out, or a session that couldn't be refreshed): the search dataset needs an account, so drop the copy
 // this device holds — the engines' memory and the service worker's cache — and let the Worker decide again next time.
 function forgetDataset() {
