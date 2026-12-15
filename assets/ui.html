@@ -1638,7 +1638,7 @@ function datasetSignin(retry) {
   _gateRetry = retry || _gateRetry;
   if (Date.now() - _dsGateAt < 30000) return;
   _dsGateAt = Date.now();
-  signinNotice({ kind: "search" }, retry);
+  gateNotice(retry); // signed out: an account is needed, there is no allowance to have run out
 }
 // Play while signed out with the gate on: ask first (true = go ahead).
 function playAllowed(retry) { if (!catalogGateOn() || loggedIn()) return true; gateNotice(retry); return false; }
@@ -4803,7 +4803,7 @@ async function openSong(id, fromRoute, startAt) {
   // Deep-link entry (/song/:id). VERIFY the track is whitelisted + allowed BEFORE any playback starts — a
   // kosher app must never play blocked content, not even for a moment. (In-app taps use playFrom() directly,
   // with already-filtered data.) Nothing is queued or loaded into the player until the checks pass.
-  const t = await getJSON("/track?lite=1&v=" + encodeURIComponent(id));
+  const t = await getJSONOrSignin("/track?lite=1&v=" + encodeURIComponent(id));
   if (needsSignin(t)) return signinPage(); // signed out: the song check needs the catalog
   const deny = (title, sub, reason) => { track("blocked", Object.assign({ v: id, reason }, t && !t.error ? { title: t.title, artist: t.artist } : {})); blockedPage(title, sub); history.replaceState({}, "", "/song/" + id); };
   if (!t || t.error) return deny("Not in the catalog", "This song isn’t from a whitelisted artist, so it can’t be played here.", "not-whitelisted");
@@ -5492,7 +5492,7 @@ function anonLimited() { return STATIC && !loggedIn(); }
 function permitThen(t, go, again, no) {
   if (!anonLimited()) return go();
   if (no) no();
-  signinNotice({ kind: "search" }, again);
+  gateNotice(again);
 }
 function playIndexNow(i) {
   // Fast path: the standby is ALREADY primed+buffered for exactly this track (the common case when
