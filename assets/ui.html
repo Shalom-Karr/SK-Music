@@ -1568,8 +1568,9 @@ function cgNote(h) {
 // just happened: the engine forgets an earlier refusal.
 function cgWarm(auth) {
   const on = loggedIn(), reset = !!auth && on;
+  try { if (ENGINE && ENGINE.setSignedOut) ENGINE.setSignedOut(!on); } catch {}
   try { if (reset && ENGINE && ENGINE.resetAuth) ENGINE.resetAuth(); } catch {}
-  try { if (ENGINE_WORKER) ENGINE_WORKER.postMessage({ cfg: { warm: on, auth: reset } }); } catch {}
+  try { if (ENGINE_WORKER) ENGINE_WORKER.postMessage({ cfg: { warm: on, auth: reset, signedOut: !on } }); } catch {}
 }
 let _gateRetry = null, _gateAt = 0, _gateRefreshAt = 0;
 // Re-render whatever view the blocked catalog request was for (artist/album/playlist page, or the tab).
@@ -1722,9 +1723,12 @@ function track(event, meta) {
   if (_evBuf.length >= 100) flushEvents();
   else if (!_evTimer) _evTimer = setTimeout(flushEvents, 600000); // 10 min; pagehide/visibilitychange flush covers tab close
 }
+// Signed-out visitors never reach the Worker (the /a beacon is a Worker route): their events are dropped.
+function anonVisitor() { try { return !loggedIn(); } catch { return true; } }
 function flushEvents() {
   if (_evTimer) { clearTimeout(_evTimer); _evTimer = null; }
   if (!_evBuf.length) return;
+  if (anonVisitor()) { _evBuf.length = 0; return; }
   const batch = _evBuf.splice(0, _evBuf.length);
   try { navigator.sendBeacon("/a", JSON.stringify(batch)); } catch { _evBuf = batch.concat(_evBuf); } // requeue on failure
 }
@@ -2520,6 +2524,7 @@ async function ensureFilters() { await Promise.all([artistByName(), loadBlockedI
 // listed first) — plus the upstream index trending playlists (auto-trending + Top 50; the acapella
 // top-50 in Acapella mode). Deduped by videoId/artistId and gated by the content filters.
 async function trendingSections() {
+  if (anonVisitor()) return ""; // Worker route: signed-in only
   const t = await fetch("/trending?days=30&b=" + Math.floor(Date.now() / 600000)).then((r) => (r.ok ? r.json() : null)).catch(() => null); // &b= 10-min bucket busts filter-proxy caches so the app-blended ranking actually reaches clients
 
   await artistByName(); await loadBlockedIds(); if (acapella()) await loadAcapella(); // flags + block-ids + Acapella set so trending honours the filters
@@ -2555,6 +2560,7 @@ const railOf = (title, items, render) => items && items.length ? section(title, 
 // reach across the Zemer app), proxied same-origin by the Worker and refreshed twice daily via the
 // cron. Rendered at the BOTTOM of Home and For You; every row passes the content + parental gate.
 async function zemerRowsSections() {
+  if (anonVisitor()) return ""; // Worker route: signed-in only
   const d = await fetch("/zemer-home-rows").then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!d) return "";
   await artistByName(); await loadBlockedIds(); if (acapella()) await loadAcapella(); // gate() needs flags + block-ids + Acapella set loaded — don't rely on a sibling section having done it
@@ -2572,7 +2578,7 @@ const skRail = (n, round) => `<div class="rail${round ? " round" : ""}">${Array.
 // sections order by harvest time). Fetched once per session; null on failure → callers fall back
 // to the corpus sections. Served unfiltered; every consumer must gate() what it renders.
 let _newFeedP = null;
-const newFeed = () => _newFeedP || (_newFeedP = fetch("/zemer-new").then((r) => (r.ok ? r.json() : null)).catch(() => null));
+const newFeed = () => anonVisitor() ? Promise.resolve(null) : _newFeedP || (_newFeedP = fetch("/zemer-new").then((r) => (r.ok ? r.json() : null)).catch(() => null));
 function feedAlbums(nf) { // albums + singles, gated (fail-closed feed gate), newest real release first
   const c = (nf && nf.categories) || {};
   const list = gateFeed([...(c.albums || []), ...(c.singles || [])]).filter((a) => a.id && a.thumbnail);
@@ -2753,7 +2759,7 @@ async function loadForYou() {
   // Cold start: a brand-new user has no plays/likes to personalize from — seed from the telemetry
   // Top 50 (what the whole Zemer+SK audience actually plays) instead of showing an empty page.
   let cold = [];
-  if (!recent.length && !liked.length) {
+  if (!recent.length && !liked.length && !anonVisitor()) { // /zp-live is a Worker route: signed-in only
     const coldId = acapellaMode() === "only" ? "auto-acapella-top-50" : "auto-top-50";
     cold = gateFeed(await fetch("/zp-live?id=" + coldId).then((r) => (r.ok ? r.json() : null)).then((x) => (x && x.tracks) || []).catch(() => []))
       .map((s) => ({ videoId: s.videoId || s.video_id, title: s.title, artist: s.artist, explicit: s.explicit, durationSec: s.durationSec })).filter((s) => s.videoId);
@@ -2982,6 +2988,7 @@ async function loadPodcasts() {
     v.innerHTML = `<div class="hero" style="background:linear-gradient(120deg,#14202e,var(--surface) 70%)"><div class="eyebrow" style="color:#7db3e8">Off</div><h1>Podcasts</h1><p>Podcasts are turned off for this account. ${pcPodcasts() ? "Turn them back on in Settings." : "A parent can enable them in Parental Controls."}</p></div>`;
     return;
   }
+  if (anonVisitor()) { v.innerHTML = POD_HERO + `<div id="podBody">${signinCard("Podcasts need a free account", GATE_COPY.limit[1])}</div>`; return; } // /podcasts/* are Worker routes
   v.innerHTML = POD_HERO + `<div id="podBody">${skRail(6, true)}</div>`;
   await podEnsure();
   // STILL one Worker request for the whole tab. Everything else is the baked show index (a static
@@ -3072,6 +3079,7 @@ async function loadPodcasts() {
 // baked index decides, and a show the index doesn't know fails CLOSED under a restrictive filter.
 // Returns null when the caller has already rendered a refusal.
 async function podLoadShow(id) {
+  if (anonVisitor()) { signinPage(); return null; } // /podcast is a Worker route: signed-in only
   const [d, shows] = await Promise.all([getJSON("/podcast?" + podQS("id=" + encodeURIComponent(id))), podShows()]);
   if (!d || d.error || !d.podcast) { notAvailable("podcast"); return null; }
   await podEnsure();                                       // block list + parental profile; see podEnsure — the artist map this page would otherwise fetch gates nothing here
@@ -3101,6 +3109,7 @@ async function openPodcastSeries(id, fromRoute) {
 // The host channel behind a podcaster card — its shows plus its latest episodes across all of them.
 // `key` is a readable slug (/podcasts/living-lchaim) or the raw UC… id; both resolve locally.
 async function openPodcastChannel(key, fromRoute) {
+  if (anonVisitor()) return signinPage(); // /podcast-channel is a Worker route: signed-in only
   detailLoading("Podcaster", true);
   if (!podcastsOn()) return blockedByFilter("podcaster");
   const shows = await podShows();
@@ -3152,7 +3161,7 @@ async function openEpisode(showId, videoId, fromRoute) {
 // Side column: the rest of this podcaster's catalogue. Appended after render and wrapped in its own
 // failure boundary — a down /podcast-channel must leave a perfectly good episode page behind.
 async function podEpisodeAside(show, videoId) {
-  if (!show.channelId) return;
+  if (!show.channelId || anonVisitor()) return;
   try {
     const [d, shows] = await Promise.all([getJSON("/podcast-channel?" + podQS("id=" + encodeURIComponent(show.channelId))), podShows()]);
     const box = el("podAside");
@@ -3915,6 +3924,7 @@ function loadDownload() {
     </div>`;
   const label = { win: "Download for Windows", mac: "Download for macOS", linux: "Download for Linux" };
   const btn = (href, text, primary) => `<a href="${href}" target="_blank" rel="noopener" onclick="track('dl_click')" style="display:inline-block;margin:6px 8px 0 0;padding:12px 22px;border-radius:12px;text-decoration:none;font-weight:800;${primary ? "background:linear-gradient(180deg,var(--primary-2),var(--primary));color:#fff" : "background:var(--surface-2);border:1px solid var(--line);color:var(--text)"}">${text}</a>`;
+  if (anonVisitor()) { const box = el("dlBtns"); if (box) box.innerHTML = btn(RELEASES, "See downloads on GitHub", true); return; } // /desktop-releases is a Worker route: signed-in only
   fetch("/desktop-releases")
     .then((r) => (r.ok ? r.json() : []))
     .then((rels) => {
@@ -4499,7 +4509,7 @@ async function tileTracks() {
   const t = _tile; if (!t) return [];
   const path = t.kind === "album" ? "/album?id=" : t.kind === "artist" ? "/artist?id=" : t.kind === "zp" ? "/zemer-playlists?id=" : "/playlist?id=";
   const d = await detailGet(path + encodeURIComponent(t.id));
-  if (needsSignin(d)) return []; // the notice is already up (secStatus for a detail over the limit, engineSignin for a live playlist)
+  if (needsSignin(d)) { if (anonLimited()) datasetSignin(); return []; } // the notice is already up (secStatus for a detail over the limit, engineSignin for a live playlist)
   if (!d || d.error) { showToast("Couldn't load that right now.", 2400); return []; }
   await ensureFilters();
   const hidden = (t.kind === "album" && d.album && hiddenArtist(d.album.artist))
@@ -4702,6 +4712,7 @@ async function openArtist(id, fromRoute) {
 // Memoized per session (successes only) so revisiting an artist costs no extra Worker request.
 const _artistTrend = new Map();
 async function appendArtistTrending(id) {
+  if (anonVisitor()) return; // Worker route: signed-in only
   try {
     let p = _artistTrend.get(id);
     if (!p) {
@@ -4726,6 +4737,7 @@ async function appendArtistTrending(id) {
 // Derive a "Similar artists" shelf from the artist's radio station: the distinct OTHER artists the
 // co-listening graph surfaces. Appended after render so it never delays the artist page.
 async function appendSimilarArtists(id, selfName) {
+  if (anonVisitor()) return; // /radio is a Worker route: signed-in only
   try {
     const d = await fetchJSON("/radio?" + filterQS(`kind=artist&seed=${encodeURIComponent(id)}&limit=40`)).catch(() => null);
     if (!d || !Array.isArray(d.tracks) || state.detailKind !== "artist" || state.detailPath !== "/artists/" + id) return;
@@ -4792,6 +4804,7 @@ async function openSong(id, fromRoute, startAt) {
   // kosher app must never play blocked content, not even for a moment. (In-app taps use playFrom() directly,
   // with already-filtered data.) Nothing is queued or loaded into the player until the checks pass.
   const t = await getJSON("/track?lite=1&v=" + encodeURIComponent(id));
+  if (needsSignin(t)) return signinPage(); // signed out: the song check needs the catalog
   const deny = (title, sub, reason) => { track("blocked", Object.assign({ v: id, reason }, t && !t.error ? { title: t.title, artist: t.artist } : {})); blockedPage(title, sub); history.replaceState({}, "", "/song/" + id); };
   if (!t || t.error) return deny("Not in the catalog", "This song isn’t from a whitelisted artist, so it can’t be played here.", "not-whitelisted");
   await artistByName(); await loadBlockedIds(); // artist flags + per-id overrides for the gate
@@ -5472,31 +5485,14 @@ function playIndex(i, dir) {
   if (anonLimited()) { const want = state.queue[i]; return permitThen(want, () => { if (state.queue[i] === want) playIndexNow(i); }, () => playIndex(i, dir), () => { PB.nextStart = 0; }); }
   playIndexNow(i);
 }
-// ── Signed-out song starts (engine/security.mjs): without an account, one new song per 7 minutes per client. The
-// Worker counts POST /play-start right before a song actually starts (never for the gapless standby, a seek, a
-// pause/resume or a reload of the same song); the same song again is free. go() runs on yes. On 401/403/429 the
-// song doesn't start: signinNotice here (with again() as the after-sign-in retry), or secStatus's own notice (rate
-// limit, ban, datacenter, account gate). A network error or any other answer ⇒ go (fail open).
+// ── Signed-out song starts: the Worker serves only signed-in sessions (no POST /play-start from a signed-out
+// page), so a server-counted allowance can't exist. Every song start needs an account: the song doesn't start,
+// no() resets the player, and the sign-in notice keeps again() as the after-sign-in retry.
 function anonLimited() { return STATIC && !loggedIn(); }
-let _permitSeq = 0, _permitOK = null;
-function permitId(t) {
-  const v = String((t && t.videoId) || "");
-  if (/^[A-Za-z0-9_-]{1,64}$/.test(v)) return v;
-  let h = 2166136261; for (const c of v + "|" + ((t && t.src) || "")) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return "h" + (h >>> 0).toString(36);
-}
 function permitThen(t, go, again, no) {
-  const v = permitId(t);
-  if (!anonLimited() || (_permitOK && _permitOK.v === v && Date.now() - _permitOK.at < 15000)) return go(); // playFrom → playIndex: asked once
-  const seq = ++_permitSeq; // a newer start supersedes this one
-  const yes = () => { if (seq !== _permitSeq) return; _permitOK = { v, at: Date.now() }; go(); };
-  fetch("/play-start?v=" + encodeURIComponent(v), { method: "POST", headers: { Accept: "application/json" }, cache: "no-store" }).then(async (r) => {
-    if (r.status !== 401 && r.status !== 403 && r.status !== 429) return yes();
-    if (seq !== _permitSeq) return;
-    if (no) no();
-    const j = await r.json().catch(() => null);
-    if (j && j.error === "signin_required") signinNotice(j, again);
-  }, yes);
+  if (!anonLimited()) return go();
+  if (no) no();
+  signinNotice({ kind: "search" }, again);
 }
 function playIndexNow(i) {
   // Fast path: the standby is ALREADY primed+buffered for exactly this track (the common case when
@@ -5897,6 +5893,7 @@ function wireQueueDrag(box) {
 const radioAutoplay = () => LS.get("zw_radioAutoplay", "1") === "1";
 function setRadioAutoplay(on) { LS.set("zw_radioAutoplay", on ? "1" : "0"); showToast(on ? "Autoplay on — similar songs keep playing when the queue ends." : "Autoplay off — playback stops at the end of the queue.", 2400); }
 async function radioFetch(p) { // {kind, seed} = fresh station · {continuation} = next page
+  if (anonVisitor()) { datasetSignin(); return null; }
   await ensureFilters(); // artist flags + blocked-ids (+ the Acapella set) BEFORE gate() runs
   const qs = p.continuation ? "continuation=" + encodeURIComponent(p.continuation)
     : filterQS(`kind=${p.kind}${p.seed ? "&seed=" + encodeURIComponent(p.seed) : ""}&limit=30`);
@@ -6025,7 +6022,7 @@ const stationCard = (s) => `<div class="card st-card ${skSt && skSt.id === s.id 
 </div>`;
 
 async function stationsSection() {
-  if (!zemerRadioOn() || kidZoneActive() || acapellaMode() === "only") return "";
+  if (anonVisitor() || !zemerRadioOn() || kidZoneActive() || acapellaMode() === "only") return "";
   await artistByName(); // stationAllowed needs nothing, but hiddenArtist at tune-in does — warm it here
   const d = await fetch("/stations").then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const list = ((d && d.stations) || []).filter((s) => s && s.id && s.live && stationAllowed(s.id));
@@ -6873,7 +6870,7 @@ const stsShortCircle = (c) => stsCircleHTML(c, "shorts", "Short shiurim");
 
 async function statusesSection() {
   // Hidden entirely — not disabled — when off, in Kid Zone, or when videos are blocked.
-  if (!statusesOn() || kidZoneActive() || blockVideos()) return "";
+  if (anonVisitor() || !statusesOn() || kidZoneActive() || blockVideos()) return "";
   const d = await fetch("/statuses/creators").then((r) => (r.ok ? r.json() : null)).catch(() => null);
   // A creator with no recent statuses has nothing to open onto, so they never get a circle.
   // Caught-up creators sink to the end; sort is stable, so upstream's recency order survives inside

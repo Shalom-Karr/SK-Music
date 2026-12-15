@@ -70,6 +70,7 @@ const grab = async (u) => {
 // account gate) ⇒ { error: "signin_required" }, so the page can say why instead of "not found".
 const grabDetail = async (u, missing) => {
   if (files.has(u)) return files.get(u);
+  if (signedOut) return SIGNIN;
   const r = await fetch(u);
   if (r.status === 401) return SIGNIN;
   const j = r.ok ? await r.json() : null;
@@ -81,8 +82,11 @@ const grabDetail = async (u, missing) => {
 // (401), stay refused without asking again until the page reports a sign-in (resetAuth) — a signed-out visitor
 // typing a search must not cost a request per keystroke.
 const SIGNIN = { error: "signin_required" };
-let needAcct = false, gen = 0;
-export function resetAuth() { needAcct = false; }
+let needAcct = false, gen = 0, signedOut = false;
+export function resetAuth() { needAcct = signedOut; }
+// The page reports signed-in state. Signed out, nothing here asks the Worker (dataset, detail files, /song-meta):
+// the Worker serves only signed-in sessions, so a request would only spend a Worker call to be refused.
+export function setSignedOut(v) { signedOut = !!v; needAcct = signedOut; }
 const signinErr = () => Object.assign(new Error("signin_required"), { signin: true });
 
 async function ready() {
@@ -203,6 +207,7 @@ async function route(url) {
 
 async function songMeta(v) {
   if (!idOK(v)) return { error: "not found" };
+  if (signedOut) return SIGNIN;
   const r = await fetch("/song-meta?v=" + encodeURIComponent(v));
   const t = r.ok ? await r.json() : null;
   if (!t || !t.videoId) return { error: "not found" };

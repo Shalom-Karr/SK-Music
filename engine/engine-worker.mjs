@@ -2,7 +2,7 @@
 // and building the search indexes over ~70k tracks — happens off the main thread and never janks the UI.
 // Protocol: the page posts { id, url }; we answer { id, r } on success or { id, err } on failure. If the
 // worker can't start, the page falls back to running the same engine in-thread. (Original implementation.)
-import { handle, preload, resetAuth, forget } from "./engine.mjs";
+import { handle, preload, resetAuth, forget, setSignedOut } from "./engine.mjs";
 
 // Rate-limit / block / sign-in-needed responses on the catalog files (edge 429, Worker 401/403/429) go to the
 // page, which shows the notice; this thread has no UI. The background pre-warm is quiet: nobody asked for
@@ -41,6 +41,7 @@ setTimeout(() => { due = true; maybeWarm(); }, 2500);
 
 self.addEventListener("message", async (ev) => {
   if (ev.data && ev.data.cfg) {
+    if ("signedOut" in ev.data.cfg) setSignedOut(ev.data.cfg.signedOut);
     if (ev.data.cfg.auth) resetAuth();
     if (ev.data.cfg.forget) { forget(); warmed = false; }
     warm = ev.data.cfg.warm === true;

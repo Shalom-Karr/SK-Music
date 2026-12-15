@@ -147,10 +147,19 @@ const AI_CRAWLERS = [
   "CCBot", "Bytespider", "Amazonbot", "Applebot-Extended",
   "Google-Extended", "PerplexityBot", "cohere-ai", "Diffbot", "Omgilibot",
 ];
+// Worker-only API routes: a crawler that runs the page's JS (Googlebot, Applebot) must not spend Worker calls
+// on them. Each is an exact route or a prefix no page path shares ("/a$" is exact: "/a" alone would match
+// /artists, /about). Page paths and /data/ stay crawlable.
+const API_DISALLOW = [
+  "/a$", "/play-start", "/radio", "/zp-live", "/zemer-home-rows", "/zemer-new", "/station",
+  "/statuses/", "/artist-trending", "/song-meta", "/desktop-releases", "/lyrics", "/csp-report", "/unblock-request",
+];
 function writeRobots() {
   ensureWrite(path.join(DIST, "robots.txt"),
     AI_CRAWLERS.map((ua) => `User-agent: ${ua}\nDisallow: /\n`).join("\n") +
-    `\nUser-agent: *\nAllow: /\nDisallow: /analytics\nDisallow: /admin\n\nSitemap: ${SITE}/sitemap.xml\n`);
+    `\nUser-agent: *\nAllow: /\nDisallow: /analytics\nDisallow: /admin\n` +
+    API_DISALLOW.map((r) => `Disallow: ${r}\n`).join("") +
+    `\nSitemap: ${SITE}/sitemap.xml\n`);
 }
 if (CODE_ONLY) writeRobots(); // full build calls it inline, alongside the sitemaps
 

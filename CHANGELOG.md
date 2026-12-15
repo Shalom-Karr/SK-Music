@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.9.17 — 2026-12-15 (web)
+
+**Why the bump:** the Worker passed Cloudflare's 100,000-requests-a-day free limit (about 227,000 in 24 hours
+on 12/15), mostly from crawlers that run the page's JavaScript. The Worker now runs only for signed-in visitors
+and the sign-in flow; a signed-out page is served entirely from static files.
+
+**Signed out: no Worker calls**
+- Home shows the static shelves only: no trending, Zemer rows, new releases, stations, statuses or cold-start
+  Top 50 (all Worker routes).
+- Artist, album, playlist and song pages, search, radio, podcasts and lyrics show the sign-in card instead of
+  asking the Worker. The catalog engine is told the visitor is signed out, so it never requests the dataset,
+  detail files or `/song-meta` just to be refused.
+- Every song start needs an account. The old allowance (one new song per 7 minutes, counted by
+  `POST /play-start`) needed a Worker call per start, so it is gone.
+- Analytics events (`POST /a`) are sent only for signed-in visitors.
+- The download page links to the GitHub releases page instead of calling `/desktop-releases`.
+
+**Crawlers**
+- `robots.txt` disallows the Worker-only API routes (`/a$`, `/play-start`, `/radio`, `/zp-live`, `/zemer-*`,
+  `/station*`, `/statuses/`, `/artist-trending`, `/song-meta`, `/desktop-releases`, `/lyrics`, `/csp-report`,
+  `/unblock-request`), so crawlers that render pages stop spending Worker calls on them. Page paths stay
+  crawlable.
+
+**Install**
+- Manifest icons list `any` and `maskable` as separate entries (the combined `"any maskable"` is discouraged).
+
 ## 1.9.16 — 2026-11-15 (web)
 
 **Why the bump:** clarify ownership and restrict use of SK Music's protected materials.
