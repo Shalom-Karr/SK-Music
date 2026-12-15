@@ -18,10 +18,10 @@ and the sign-in flow; a signed-out page is served entirely from static files.
 - The download page links to the GitHub releases page instead of calling `/desktop-releases`.
 
 **Crawlers**
-- `robots.txt` disallows the Worker-only API routes (`/a$`, `/play-start`, `/radio`, `/zp-live`, `/zemer-*`,
-  `/station*`, `/statuses/`, `/artist-trending`, `/song-meta`, `/desktop-releases`, `/lyrics`, `/csp-report`,
-  `/unblock-request`), so crawlers that render pages stop spending Worker calls on them. Page paths stay
-  crawlable.
+- `robots.txt` disallows the Worker-only API routes (`/a$`, `/play-start`, `/radio?`, `/zp-live`, `/zemer-home-rows`,
+  `/zemer-new`, `/station?`, `/stations`, `/statuses/`, `/artist-trending`, `/song-meta`, `/desktop-releases`,
+  `/lyrics?`, `/csp-report`, `/unblock-request`), so crawlers that render pages stop spending Worker calls on
+  them. Page paths, including the `/radio/<id>` station pages, stay crawlable.
 
 **Install**
 - Manifest icons list `any` and `maskable` as separate entries (the combined `"any maskable"` is discouraged).

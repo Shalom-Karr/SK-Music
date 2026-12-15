@@ -149,10 +149,10 @@ const AI_CRAWLERS = [
 ];
 // Worker-only API routes: a crawler that runs the page's JS (Googlebot, Applebot) must not spend Worker calls
 // on them. Each is an exact route or a prefix no page path shares ("/a$" is exact: "/a" alone would match
-// /artists, /about). Page paths and /data/ stay crawlable.
+// /artists, /about; "/radio?" leaves the /radio/<id> station pages crawlable). Page paths and /data/ stay crawlable.
 const API_DISALLOW = [
-  "/a$", "/play-start", "/radio", "/zp-live", "/zemer-home-rows", "/zemer-new", "/station",
-  "/statuses/", "/artist-trending", "/song-meta", "/desktop-releases", "/lyrics", "/csp-report", "/unblock-request",
+  "/a$", "/play-start", "/radio?", "/zp-live", "/zemer-home-rows", "/zemer-new", "/station?", "/stations$", "/stations/",
+  "/statuses/", "/artist-trending", "/song-meta", "/desktop-releases", "/lyrics?", "/csp-report", "/unblock-request",
 ];
 function writeRobots() {
   ensureWrite(path.join(DIST, "robots.txt"),
