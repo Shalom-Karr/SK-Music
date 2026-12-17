@@ -4976,6 +4976,7 @@ async function hlsAttach(m, url, startSec, mp4) {
 }
 const PB = {
   mode: "yt", yt: null, ready: false, pending: null, nextStart: 0, vol: 1, muted: false, rate: 1,
+  want: false, // the user's intent: true from load/play until pause/stop. A pause YouTube makes on its own (hidden page) leaves it set
   // Auto-duck multiplier, 0–1, driven by the desktop shell (src/ducking.rs) while another app is
   // making noise. Deliberately NOT folded into `vol`: vol is the user's slider, and overwriting it
   // would lose their level when the duck releases and make the slider jump under their hand. Every
@@ -5025,7 +5026,7 @@ const PB = {
   // progressive mp4 is not faststart (see shTrack); `src` stays the fallback for both a missing
   // MediaSource and a fatal hls.js error mid-stream.
   load(id, startSec, src, asVideo, hlsSrc) {
-    startSec = startSec || this.nextStart || 0; this.nextStart = 0;
+    startSec = startSec || this.nextStart || 0; this.nextStart = 0; this.want = true; _bgTry = 0;
     if (src || hlsSrc) { this.direct = true; this.local = false; this.setMedia(!!asVideo); cancelSwap(); clearTimeout(_loadNudge); try { if (this.mode === "yt" && this.ready) this.yt.stopVideo(); } catch {} const m = this.med(); hlsDetach();
       if (asVideo && hlsSrc && hlsUsable()) { hlsAttach(m, hlsSrc, startSec, src); return; }
       m.src = src; if (startSec) m.addEventListener("loadedmetadata", () => { m.currentTime = startSec; }, { once: true }); m.play().catch(() => {}); return; }
@@ -5041,9 +5042,9 @@ const PB = {
     // unreachable, re-surface that instead of queueing into silence: this deploy has no /stream backend to
     // fall back to, and the old fallback pointed the <audio> element at the SPA shell.
     if (this.ready) { this.yt.loadVideoById(a); nudgePlay(); } else { this.pending = a; if (ytWarnedAt) ytUnavailable(); } },
-  play() { this.useYt() ? this.ready && this.yt.playVideo() : this.med().play().catch(() => {}); cueNext(); }, // re-arm the gapless cue (cleared if a pause/seek cancelled a handoff)
-  pause() { clearTimeout(_loadNudge); if (xf) finishCrossfade(); if (gapless && gapless.phase === "start") cancelSwap(); this.useYt() ? this.ready && this.yt.pauseVideo() : this.med().pause(); }, // a primed standby survives a pause; a firing one is cancelled; a fade is finished (snap to the new track) then paused
-  stop() { clearTimeout(_loadNudge); cancelSwap(); this.pending = null; hlsDetach(); if (this.useYt()) { if (this.ready) { try { this.yt.stopVideo(); } catch {} } } else { try { const m = this.med(); m.pause(); m.removeAttribute("src"); m.load(); } catch {} } }, // fully stop + clear (not just pause) — and drop any deferred autoplay
+  play() { this.want = true; this.useYt() ? this.ready && this.yt.playVideo() : this.med().play().catch(() => {}); cueNext(); }, // re-arm the gapless cue (cleared if a pause/seek cancelled a handoff)
+  pause() { this.want = false; clearTimeout(_loadNudge); if (xf) finishCrossfade(); if (gapless && gapless.phase === "start") cancelSwap(); this.useYt() ? this.ready && this.yt.pauseVideo() : this.med().pause(); }, // a primed standby survives a pause; a firing one is cancelled; a fade is finished (snap to the new track) then paused
+  stop() { this.want = false; clearTimeout(_loadNudge); cancelSwap(); this.pending = null; hlsDetach(); if (this.useYt()) { if (this.ready) { try { this.yt.stopVideo(); } catch {} } } else { try { const m = this.med(); m.pause(); m.removeAttribute("src"); m.load(); } catch {} } }, // fully stop + clear (not just pause) — and drop any deferred autoplay
   paused() { return this.useYt() ? (!this.ready || this.yt.getPlayerState() !== 1) : this.med().paused; }, // methods exist only after onReady
   seek(sec) { if (xf) abortCrossfade(); if (gapless && gapless.phase === "start") cancelSwap(); this.useYt() ? this.ready && this.yt.seekTo(sec, true) : (this.med().currentTime = sec); cueNext(); },
   cur() { return this.useYt() ? (this.ready ? this.yt.getCurrentTime() || 0 : 0) : (IS_IOS ? iosCur() : this.med().currentTime); },
@@ -5072,6 +5073,41 @@ function nudgePlay(tries) {
     if (s !== 3) { try { PB.yt.playVideo(); } catch {} } // not buffering → a load that landed cued/paused; nudge it
     if ((tries || 0) < 3) nudgePlay((tries || 0) + 1); // re-check a few times (first nudge at 600ms, not 1800)
   }, 600);
+}
+// A hidden page (tab in the background, phone screen off): YouTube's iframe pauses its own video, since background
+// play is a YouTube Premium feature. While the user still wants sound (PB.want), play it again: a few backed-off
+// tries per track, never against a user pause, a confirmed ad, a gapless/crossfade handoff or an ended track.
+let _bgTry = 0, _bgAt = 0, _bgTimer = 0, _bgShownAt = 0;
+function bgCanResume() {
+  if (!PB.want || PB.mode !== "yt" || !PB.useYt() || !PB.ready || !state.queue.length || xf || (gapless && gapless.phase === "start")) return false;
+  const g = adGuards.get(PB.yt); if (g && g.hold && g.ev) return false;
+  const s = (() => { try { return PB.yt.getPlayerState(); } catch { return 0; } })();
+  return s === 2 || s === -1 || s === 5;
+}
+function bgKeepPlaying(code) {
+  if (code === 1) { if (performance.now() - _bgAt > 10000) _bgTry = 0; return; } // held for 10 s: a later stop gets fresh tries
+  if (document.visibilityState !== "hidden") { // mobile YouTube can hold a hidden retry in BUFFERING and report PAUSED only once shown
+    if (code === 2 && performance.now() - _bgShownAt < 5000 && bgCanResume()) try { PB.yt.playVideo(); } catch {}
+    return;
+  }
+  if (!(code === 2 || code === -1 || code === 5) || _bgTry >= 4 || !bgCanResume()) return;
+  clearTimeout(_bgTimer);
+  _bgTimer = setTimeout(() => {
+    if (document.visibilityState !== "hidden" || !bgCanResume()) return;
+    _bgTry++; _bgAt = performance.now();
+    try { PB.yt.playVideo(); } catch {}
+  }, 300 * 2 ** _bgTry); // 0.3, 0.6, 1.2, 2.4 s
+}
+// Back in view with the user still wanting sound: resume what YouTube paused. A hidden retry can be left stuck in
+// BUFFERING (seen with an Android user agent); a pause + play while visible clears it.
+function bgOnShow() {
+  _bgShownAt = performance.now(); _bgTry = 0;
+  if (bgCanResume()) { try { PB.yt.playVideo(); } catch {} return; }
+  if (!PB.want || PB.mode !== "yt" || !PB.useYt() || !PB.ready) return;
+  setTimeout(() => {
+    if (document.visibilityState !== "visible" || !PB.want || xf || !PB.useYt()) return;
+    try { if (PB.yt.getPlayerState() === 3) { PB.yt.pauseVideo(); PB.yt.playVideo(); } } catch {}
+  }, 1500);
 }
 const RATES = [1, 1.25, 1.5, 2, 0.75];
 function cycleRate() { PB.setRate(RATES[(RATES.indexOf(PB.rate) + 1) % RATES.length]); updateRateUI(); }
@@ -5467,7 +5503,7 @@ addEventListener("pagehide", flushEvents);
 // destroyed session would stop counting the rest of the song. Real teardown is pagehide's job.
 addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { iosOnBackground(); playAccrue(); flushEvents(); }
-  else { iosOnForeground(); if (playSes && !PB.paused()) playResume(); }
+  else { iosOnForeground(); if (playSes && !PB.paused()) playResume(); bgOnShow(); }
 });
 addEventListener("pageshow", iosOnForeground); // PWA restored from bfcache
 function playIndex(i, dir) {
@@ -6196,7 +6232,7 @@ function stPaintOnAir(root) {
 // setBuffering just re-paints via setPlayIcons, which shows the spinner whenever isBuffering.
 let isBuffering = false;
 function setBuffering(on) { if (isBuffering === on) return; isBuffering = !!on; setPlayIcons(); }
-function setPlayIcons() { document.body.classList.toggle("yt-track", PB.useYt() && !!state.queue.length); const p = PB.paused() || !state.queue.length; const pl = isBuffering ? "Loading" : (p ? "Play" : "Pause"); const ic = isBuffering ? ICON.spinner : (p ? ICON.play : ICON.pause); el("nbPlay").innerHTML = ic; el("npPlay").innerHTML = ic; el("nbPlay").setAttribute("aria-label", pl); el("npPlay").setAttribute("aria-label", pl); if ("mediaSession" in navigator) try { navigator.mediaSession.playbackState = p ? "paused" : "playing"; } catch {} skPlaybackState(); }
+function setPlayIcons() { document.body.classList.toggle("yt-track", PB.useYt() && !!state.queue.length); const p = PB.paused() || !state.queue.length; const pl = isBuffering ? "Loading" : (p ? "Play" : "Pause"); const ic = isBuffering ? ICON.spinner : (p ? ICON.play : ICON.pause); el("nbPlay").innerHTML = ic; el("npPlay").innerHTML = ic; el("nbPlay").setAttribute("aria-label", pl); el("npPlay").setAttribute("aria-label", pl); if ("mediaSession" in navigator) try { navigator.mediaSession.playbackState = p && !(PB.want && document.visibilityState === "hidden") ? "paused" : "playing"; } catch {} skPlaybackState(); }
 function paintSeek(input) { const max = +input.max || 1000; input.style.setProperty("--p", (input.value / max * 100) + "%"); }
 let tickTimer = null, seeking = false, toastTimer, streamFails = 0;
 function startTick() { if (!tickTimer) tickTimer = setInterval(tick, 300); }
@@ -6246,6 +6282,7 @@ function tick() {
   skTick(c);
 }
 function onPlayback(code) { // YT states: -1 unstarted · 0 ended · 1 playing · 2 paused · 3 buffering · 5 cued
+  bgKeepPlaying(code);
   mvPaint(); // hide the picture the instant it stops PLAYING (paused/ended embeds draw YouTube's own suggestions)
   if (code === 3) setBuffering(true); else if (code === 1 || code === 2 || code === 0) setBuffering(false);
   if (code === 1) {

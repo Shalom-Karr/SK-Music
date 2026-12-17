@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.9.19 — 2026-12-18 (web)
+
+**Why the bump:** songs stopped when the page was hidden (tab in the background, phone screen off). Songs play
+through a hidden YouTube player, and YouTube's own script pauses it when the page is hidden; shiurim and podcasts
+use the browser's audio element and were not affected.
+
+**Playback**
+- The player tracks whether the listener wants sound: set by play or starting a track, cleared by every pause
+  (play button, lock-screen and notification controls, sleep timer, end of queue). A pause YouTube makes on its
+  own while the page is hidden leaves it set, and the player asks YouTube to play again: up to 4 tries per
+  track, 0.3 to 2.4 s apart. It never resumes against a listener's pause, a detected ad, or a gapless or
+  crossfade handoff.
+- Coming back to the page resumes a track YouTube paused, including one left stuck loading.
+- The lock-screen and notification controls keep showing "playing" while the page is hidden and the listener
+  has not paused.
+
 ## 1.9.18 — 2026-12-18 (web)
 
 **Why the bump:** songs play through YouTube's embedded player, which pauses when a phone's screen goes off or
