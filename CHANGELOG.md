@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.18 — 2026-12-18 (web)
+
+**Why the bump:** songs play through YouTube's embedded player, which pauses when a phone's screen goes off or
+the page is hidden. Listeners were not told. Background play for songs is not offered on phones; this release
+says so instead of failing silently.
+
+**Playback**
+- On touch devices, the Now Playing screen shows "Music pauses when the screen is off on phones." under the
+  seek bar while a YouTube-backed song is loaded. It is hidden on desktop, for shiurim, podcasts and downloaded
+  copies (they use the browser's own audio and keep playing), and during live broadcasts.
+
 ## 1.9.17 — 2026-12-15 (web)
 
 **Why the bump:** the Worker passed Cloudflare's 100,000-requests-a-day free limit (about 227,000 in 24 hours
