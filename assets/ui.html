@@ -5042,9 +5042,9 @@ const PB = {
     // unreachable, re-surface that instead of queueing into silence: this deploy has no /stream backend to
     // fall back to, and the old fallback pointed the <audio> element at the SPA shell.
     if (this.ready) { this.yt.loadVideoById(a); nudgePlay(); } else { this.pending = a; if (ytWarnedAt) ytUnavailable(); } },
-  play() { this.want = true; this.useYt() ? this.ready && this.yt.playVideo() : this.med().play().catch(() => {}); cueNext(); }, // re-arm the gapless cue (cleared if a pause/seek cancelled a handoff)
-  pause() { this.want = false; clearTimeout(_loadNudge); if (xf) finishCrossfade(); if (gapless && gapless.phase === "start") cancelSwap(); this.useYt() ? this.ready && this.yt.pauseVideo() : this.med().pause(); }, // a primed standby survives a pause; a firing one is cancelled; a fade is finished (snap to the new track) then paused
-  stop() { this.want = false; clearTimeout(_loadNudge); cancelSwap(); this.pending = null; hlsDetach(); if (this.useYt()) { if (this.ready) { try { this.yt.stopVideo(); } catch {} } } else { try { const m = this.med(); m.pause(); m.removeAttribute("src"); m.load(); } catch {} } }, // fully stop + clear (not just pause) — and drop any deferred autoplay
+  play() { this.want = true; kaStart(); this.useYt() ? this.ready && this.yt.playVideo() : this.med().play().catch(() => {}); cueNext(); }, // re-arm the gapless cue (cleared if a pause/seek cancelled a handoff)
+  pause() { this.want = false; kaStop(); clearTimeout(_loadNudge); if (xf) finishCrossfade(); if (gapless && gapless.phase === "start") cancelSwap(); this.useYt() ? this.ready && this.yt.pauseVideo() : this.med().pause(); }, // a primed standby survives a pause; a firing one is cancelled; a fade is finished (snap to the new track) then paused
+  stop() { this.want = false; kaStop(); clearTimeout(_loadNudge); cancelSwap(); this.pending = null; hlsDetach(); if (this.useYt()) { if (this.ready) { try { this.yt.stopVideo(); } catch {} } } else { try { const m = this.med(); m.pause(); m.removeAttribute("src"); m.load(); } catch {} } }, // fully stop + clear (not just pause) — and drop any deferred autoplay
   paused() { return this.useYt() ? (!this.ready || this.yt.getPlayerState() !== 1) : this.med().paused; }, // methods exist only after onReady
   seek(sec) { if (xf) abortCrossfade(); if (gapless && gapless.phase === "start") cancelSwap(); this.useYt() ? this.ready && this.yt.seekTo(sec, true) : (this.med().currentTime = sec); cueNext(); },
   cur() { return this.useYt() ? (this.ready ? this.yt.getCurrentTime() || 0 : 0) : (IS_IOS ? iosCur() : this.med().currentTime); },
@@ -5077,6 +5077,21 @@ function nudgePlay(tries) {
 // A hidden page (tab in the background, phone screen off): YouTube's iframe pauses its own video, since background
 // play is a YouTube Premium feature. While the user still wants sound (PB.want), play it again: a few backed-off
 // tries per track, never against a user pause, a confirmed ad, a gapless/crossfade handoff or an ended track.
+// Meet-style keep-alive (test flag: ?keepalive=1 sticks, ?keepalive=0 clears). Chrome on Android keeps a tab
+// running in the background while the PAGE itself plays audio; the YouTube iframe's audio doesn't count, it
+// belongs to youtube.com. A page-owned, inaudible (not silent: Chrome skips truly silent media) looped clip makes
+// the tab an active media session, so the hidden-page retries below can still run.
+const KA_ON = (() => { try { const q = new URLSearchParams(location.search).get("keepalive"); if (q === "1") localStorage.setItem("skKeepalive", "1"); if (q === "0") localStorage.removeItem("skKeepalive"); return localStorage.getItem("skKeepalive") === "1"; } catch { return false; } })();
+let kaEl = null;
+function kaClip() { // 2 s, 8 kHz mono 16-bit PCM WAV of +-8 LSB noise (about -72 dBFS)
+  const n = 16000, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, (Math.random() * 16 - 8) | 0, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+function kaStart() { if (!KA_ON || !PB.useYt()) return; try { if (!kaEl) { kaEl = new Audio(kaClip()); kaEl.loop = true; } if (kaEl.paused) kaEl.play().catch(() => {}); } catch {} }
+function kaStop() { if (kaEl && !kaEl.paused) try { kaEl.pause(); } catch {} }
 let _bgTry = 0, _bgAt = 0, _bgTimer = 0, _bgShownAt = 0;
 function bgCanResume() {
   if (!PB.want || PB.mode !== "yt" || !PB.useYt() || !PB.ready || !state.queue.length || xf || (gapless && gapless.phase === "start")) return false;
@@ -5085,7 +5100,7 @@ function bgCanResume() {
   return s === 2 || s === -1 || s === 5;
 }
 function bgKeepPlaying(code) {
-  if (code === 1) { if (performance.now() - _bgAt > 10000) _bgTry = 0; return; } // held for 10 s: a later stop gets fresh tries
+  if (code === 1) { kaStart(); if (performance.now() - _bgAt > 10000) _bgTry = 0; return; } // held for 10 s: a later stop gets fresh tries
   if (document.visibilityState !== "hidden") { // mobile YouTube can hold a hidden retry in BUFFERING and report PAUSED only once shown
     if (code === 2 && performance.now() - _bgShownAt < 5000 && bgCanResume()) try { PB.yt.playVideo(); } catch {}
     return;

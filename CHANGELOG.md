@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.20 — 2026-12-18 (web)
+
+**Why the bump:** the 1.9.19 retry did not keep songs playing on a real Android phone when the tab was switched.
+This adds a test-only keep-alive, off by default, to try the way Google Meet stays alive in the background.
+
+**Playback (test flag)**
+- Open the site once with `?keepalive=1` (it is remembered; `?keepalive=0` turns it off). While a YouTube-backed song
+  plays, the page also plays its own inaudible looped clip, so Chrome treats the tab as active media and keeps it
+  running when hidden. It starts and stops with the song and never runs for shiurim, podcasts or downloads.
+
 ## 1.9.19 — 2026-12-18 (web)
 
 **Why the bump:** songs stopped when the page was hidden (tab in the background, phone screen off). Songs play
