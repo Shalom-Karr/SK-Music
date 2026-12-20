@@ -694,8 +694,11 @@ body.on-air .live-note{display:block}
 .npx-clear{margin-left:10px;background:transparent;border:1px solid var(--line-2);color:var(--muted);font:600 12px 'Hanken Grotesk',system-ui,sans-serif;border-radius:8px;padding:4px 10px;cursor:pointer}
 .npx-clear:hover{color:var(--text);border-color:var(--faint)}
 body.on-air .npx-clear{display:none}
-.npx-tab{appearance:none;background:none;border:0;padding:0 0 4px;font-family:Fraunces,serif;font-size:17px;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
-.npx-tab.on{color:var(--text);border-bottom-color:var(--primary)}
+.npx-tab,.np-view{appearance:none;background:none;border:0;padding:0 0 4px;font-family:Fraunces,serif;font-size:17px;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
+.npx-tab.on,.np-view.on{color:var(--text);border-bottom-color:var(--primary)}
+/* Phone-only view switcher: Playing (cover + seek + controls) / Up Next / Lyrics, one at a time. */
+.np-views{display:none;justify-content:center;gap:26px;padding:0 22px 4px;flex:0 0 auto}
+.np-view{min-height:44px;padding:0 2px}
 .npx-pane{display:none;min-height:0;flex:1 1 auto;overflow:hidden;flex-direction:column}
 .npx-pane.on{display:flex}
 .lyrics{overflow-y:auto;min-height:0;padding-right:6px;font-family:"Hanken Grotesk",system-ui,sans-serif}
@@ -754,7 +757,15 @@ body.sk-blocked .authmodal.on{z-index:9700}
 .blk-dismiss{margin-top:12px}
 .blk-dismiss button{background:none;border:0;color:var(--muted);font:inherit;font-size:14px;font-weight:600;cursor:pointer;padding:8px 14px;border-radius:10px}
 .blk-dismiss button:hover{color:var(--text);background:rgba(255,255,255,.06)}
-@media(max-width:899px){#now .np-upnext{display:flex;flex:1 1 auto;min-height:140px;margin-top:10px}}
+/* Phones: the player and the Up Next/Lyrics list used to share one grid row, which squeezed the player
+   (cover, seek bar, play/pause) to zero height. Now one view shows at a time, switched by .np-views. */
+@media(max-width:899px){
+  #now .np-views{display:flex}
+  #now .np-art{width:min(74vw,38vh,440px)} /* the views bar costs ~48px; keeps play/pause on screen on a 568px-tall phone */
+  #now .npx-tab{display:none}
+  #now.npv-list .np-main{display:none}
+  #now.npv-list .np-upnext{display:flex;flex:1 1 auto;min-height:0}
+}
 /* shared floating popup menu (sleep timer, queue/song actions, add-to-playlist, report) */
 #popmenu{position:fixed;z-index:95;min-width:200px;max-width:min(88vw,320px);max-height:70vh;overflow:auto;padding:6px;
   border-radius:13px;background:var(--surface-3);border:1px solid var(--line-2);box-shadow:var(--shadow);
@@ -1327,6 +1338,7 @@ fill="url(#royal)" stroke="none">
     <button class="iconbtn" id="npSleep" onclick="openSleepMenu(event)" title="Sleep timer" aria-label="Sleep timer"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-8.54-8.54C11.92 2.04 11.46 2 11 2m1 2.07V4z"/></svg></button>
     <button class="iconbtn rateBtn" onclick="cycleRate()" title="Playback speed" aria-label="Playback speed">1×</button>
   </div>
+  <div class="np-views" role="tablist" aria-label="Now playing views"><button class="np-view on" data-v="play" role="tab" aria-selected="true" onclick="npView('play')">Playing</button><button class="np-view" data-v="queue" role="tab" aria-selected="false" onclick="npView('queue')">Up Next</button><button class="np-view" data-v="lyrics" role="tab" aria-selected="false" onclick="npView('lyrics')" hidden>Lyrics</button></div>
   <div class="np-body">
     <div class="np-main">
       <!-- The <video> element lives HERE and never moves: re-parenting a media element restarts it, so
@@ -5811,6 +5823,7 @@ function paintLyricsTab() {
   const has = LYRICS_ENABLED && !!t && !t.kind && _ly.key === lyKey(t) && !_ly.loading && !_ly.none;
   tab.hidden = !has;
   if (!has && lyricsOpen() && !_ly.loading) npxTab("queue"); // the next song has none — don't strand them on an empty pane
+  paintNpViews();
 }
 function npxTab(p) {
   if (p === "lyrics" && !LYRICS_ENABLED) p = "queue";
@@ -5818,6 +5831,19 @@ function npxTab(p) {
   el("npPaneQueue").classList.toggle("on", p === "queue");
   el("npPaneLyrics").classList.toggle("on", p === "lyrics");
   if (p === "lyrics") loadLyrics();
+  paintNpViews();
+}
+// Phone view switcher (CSS shows it under 900px only): "play" shows the player, "queue"/"lyrics" swap it
+// for that list pane. Desktop shows player and list side by side, so the class changes nothing there.
+function npView(v) {
+  el("now").classList.toggle("npv-list", v !== "play");
+  if (v !== "play") npxTab(v); else paintNpViews();
+}
+function paintNpViews() {
+  const cur = el("now").classList.contains("npv-list") ? (lyricsOpen() ? "lyrics" : "queue") : "play";
+  document.querySelectorAll(".np-view").forEach((b) => { b.classList.toggle("on", b.dataset.v === cur); b.setAttribute("aria-selected", b.dataset.v === cur ? "true" : "false"); });
+  const lt = document.querySelector('.np-view[data-v="lyrics"]'), tt = document.querySelector('.npx-tab[data-p="lyrics"]');
+  if (lt && tt) lt.hidden = tt.hidden;
 }
 function lyricsOpen() { const p = el("npPaneLyrics"); return !!p && p.classList.contains("on"); }
 // LRC → [{t:seconds, text}]. A line can carry several timestamps ([00:12.00][00:48.00] repeated hook);
@@ -5889,7 +5915,7 @@ function clearQueue() {
   if (state.nowOpen) paintQueue();
   showToast("Cleared what was coming up.", 1800);
 }
-function openNow() { if (!state.queue.length) return; state.nowOpen = true; el("now").classList.add("on"); const au = el("npAuto"); if (au) au.checked = radioAutoplay(); paintShuffleUI(); paintSleepUI(); paintCrossfadeUI(); paintQueue(); loadLyrics(); paintMVButton(); mvPaint(); }
+function openNow() { if (!state.queue.length) return; state.nowOpen = true; el("now").classList.add("on"); npView("play"); const au = el("npAuto"); if (au) au.checked = radioAutoplay(); paintShuffleUI(); paintSleepUI(); paintCrossfadeUI(); paintQueue(); loadLyrics(); paintMVButton(); mvPaint(); }
 function closeNow() { state.nowOpen = false; el("now").classList.remove("on"); mvPaint(); }
 function saveRecent(t) { try { const h = readRecent().filter((x) => x.videoId !== t.videoId); h.unshift({ videoId: t.videoId, title: t.title, artist: t.artist, explicit: t.explicit, isVideo: t.isVideo }); localStorage.setItem("zw_recent", JSON.stringify(h.slice(0, 80))); } catch {} acctSyncRecents(); }
 function toggleMute() { PB.setMuted(!PB.muted); el("vol").value = PB.muted ? 0 : Math.round(PB.vol * 100); paintSeek(el("vol")); }
