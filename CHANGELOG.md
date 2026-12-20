@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.23 — 2026-12-20 (web)
+
+**Why the bump:** the Now Playing control row (shuffle, previous, play/pause, next, repeat) needs ~370px, and
+`.np-main` clips its overflow, so on phones shuffle and repeat were cut off: fully hidden at 320px wide, ~5px
+each side on a 412px Pixel 7.
+
+- Under 420px wide the row uses 44/48/64px buttons and a gap that shrinks with the screen, so all five fit.
+  Wider screens and desktop are unchanged.
+
 ## 1.9.22 — 2026-12-20 (web)
 
 **Why the bump:** on 568px-tall phones (iPhone SE 1st gen size) the bottom ~21px of the Now Playing play/pause

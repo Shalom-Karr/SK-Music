@@ -679,6 +679,12 @@ body.on-air .live-note{display:block}
 .np-controls .skip{width:48px;height:48px;color:var(--muted)}
 .np-controls .skip:hover{color:var(--text)}
 .np-controls .skip svg{width:26px;height:26px}
+@media(max-width:420px){ /* the 5-button row needs ~370px; .np-main clips its overflow, which hid shuffle/repeat on phones */
+  .np-controls{gap:min(22px,max(4px,calc((100vw - 300px) / 4)))}
+  .np-controls .iconbtn{width:48px;height:48px}
+  .np-controls .big{width:64px;height:64px}
+  .np-controls .skip{width:44px;height:44px}
+}
 .nb-controls .skip{width:36px;height:36px;color:var(--muted)}
 .nb-controls .skip:hover{color:var(--text)}
 .nb-controls .skip svg{width:21px;height:21px}
