@@ -761,7 +761,8 @@ body.sk-blocked .authmodal.on{z-index:9700}
    (cover, seek bar, play/pause) to zero height. Now one view shows at a time, switched by .np-views. */
 @media(max-width:899px){
   #now .np-views{display:flex}
-  #now .np-art{width:min(74vw,38vh,440px)} /* the views bar costs ~48px; keeps play/pause on screen on a 568px-tall phone */
+  #now .np-art{width:min(74vw,38vh,440px)} /* the views bar costs ~48px */
+  @media(max-height:600px){#now .np-art{width:min(74vw,28vh)}} /* .np-main clips its overflow: a 568px-tall phone cut the bottom of play/pause */
   #now .npx-tab{display:none}
   #now.npv-list .np-main{display:none}
   #now.npv-list .np-upnext{display:flex;flex:1 1 auto;min-height:0}

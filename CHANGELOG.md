@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.22 — 2026-12-20 (web)
+
+**Why the bump:** on 568px-tall phones (iPhone SE 1st gen size) the bottom ~21px of the Now Playing play/pause
+button was cut off. `.np-main` clips its overflow, and the cover at 38vh pushed the controls past it.
+
+- Phones shorter than 600px use a smaller cover (`min(74vw,28vh)`), so play/pause and the seek bar sit fully
+  inside the player. Taller phones and desktop are unchanged.
+
 ## 1.9.21 — 2026-12-19 (web)
 
 **Why the bump:** on phones the Now Playing screen showed only the Up Next / Lyrics list. The player (cover,
