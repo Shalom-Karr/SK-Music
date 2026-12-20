@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.21 — 2026-12-19 (web)
+
+**Why the bump:** on phones the Now Playing screen showed only the Up Next / Lyrics list. The player (cover,
+seek bar, play/pause, skip, shuffle, repeat) shared one grid row with that list and was squeezed to zero height.
+
+**Now Playing (phones, under 900px wide)**
+- A Playing / Up Next / Lyrics switcher sits under the header. Playing is the default every time the screen
+  opens and shows the cover, seek bar and all playback controls; Up Next and Lyrics each take the full screen.
+- The Lyrics tab only appears for a song that has lyrics, as before; if the next song has none, the view falls
+  back to Up Next.
+- The cover is a little smaller on phones so play/pause stays on screen on a 568px-tall phone.
+- Desktop is unchanged: player and list side by side.
+
 ## 1.9.20 — 2026-12-18 (web)
 
 **Why the bump:** the 1.9.19 retry did not keep songs playing on a real Android phone when the tab was switched.
