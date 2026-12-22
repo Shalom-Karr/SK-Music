@@ -1756,7 +1756,8 @@ function anonSummary() {
   _anonPages += _evBuf.filter((e) => e.event === "load" || e.event === "nav").length;
   if (!_anonSeen || document.visibilityState !== "hidden") return;
   try { if (sessionStorage.getItem("zw_av")) return; sessionStorage.setItem("zw_av", "1"); } catch { return; }
-  try { navigator.sendBeacon("/a", JSON.stringify([{ event: "anon_visit", path: location.pathname, ref: document.referrer, sid: SID, screen: SCREEN, meta: { vid: VID, pages: _anonPages, secs: Math.round((Date.now() - _anonT0) / 1000) } }])); } catch {}
+  const ref = (() => { try { return document.referrer ? new URL(document.referrer).origin : ""; } catch { return ""; } })(); // origin only: no search terms or campaign ids
+  try { navigator.sendBeacon("/a", JSON.stringify([{ event: "anon_visit", path: location.pathname, ref, sid: SID, screen: SCREEN, meta: { vid: VID, pages: _anonPages, secs: Math.round((Date.now() - _anonT0) / 1000) } }])); } catch {}
 }
 function flushEvents() {
   if (_evTimer) { clearTimeout(_evTimer); _evTimer = null; }
@@ -5558,7 +5559,7 @@ function pbOnHide() { _pbHide = playSes && !PB.paused() ? { t: Date.now(), v: pl
 function pbOnShow() {
   const h = _pbHide; _pbHide = null; if (!h) return;
   const away = Math.round((Date.now() - h.t) / 1000); if (away < 2) return;
-  track("pb", { k: h.stopAt ? "bg_stopped" : "bg_ok", v: h.v, away, stop_after: h.stopAt ? Math.round((h.stopAt - h.t) / 1000) : null, client: pbClient(), native: !!SK_NATIVE });
+  track("pb", { k: h.stopAt ? "bg_stopped" : "bg_ok", v: h.v, away, stop_after: h.stopAt ? Math.round((h.stopAt - h.t) / 1000) : null, client: pbClient(), native: (() => { try { return !!SK_NATIVE; } catch { return false; } })() }); // try, not typeof: typeof still throws in a const's TDZ
 }
 addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") { iosOnBackground(); playAccrue(); pbOnHide(); flushEvents(); }
