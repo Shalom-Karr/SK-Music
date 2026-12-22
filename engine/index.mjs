@@ -568,15 +568,17 @@ async function handleAnalyticsBeacon(request, env, ctx) {
   const region = clamp(cf.region, 120);
   const ua = clamp(rawUa, 500);
 
+  // A signed-out visitor's one "anon_visit" summary arrives alone; it keeps the coarse geo but never the IP.
+  const anon = eventList.length === 1 && eventList[0] && eventList[0].event === "anon_visit";
   const rows = eventList
     .slice(0, 60)
-    .filter((e) => e && typeof e === "object")
+    .filter((e) => e && typeof e === "object" && (anon || e.event !== "anon_visit"))
     .map((e) => ({
       event: clamp(e.event || "nav", 64),
       url: clamp(e.url, 500),
       path: clamp(e.path, 300),
       referrer: clamp(e.ref, 500),
-      ip,
+      ip: anon ? null : ip,
       country,
       city,
       region,
@@ -590,7 +592,7 @@ async function handleAnalyticsBeacon(request, env, ctx) {
       // oversized value can't reach the uuid column and 400 the whole batch. NOT verified against a
       // token — the beacon is unauthenticated and this is attribution only, never authorization
       // (the trust model is spelled out in supabase/v1.2.3-analytics-identity.sql).
-      user_id: UUID_RX.test(String(e.uid || "")) ? String(e.uid) : null,
+      user_id: !anon && UUID_RX.test(String(e.uid || "")) ? String(e.uid) : null,
       meta: clampMeta(e.meta),
     }));
 

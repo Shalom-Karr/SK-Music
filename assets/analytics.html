@@ -916,6 +916,56 @@ function targetBars(targets) {
 let LAST_ROWS = [], TABLE_FILTER = 'all';
 window.setTableFilter = (ev) => { TABLE_FILTER = ev; renderTable(); };
 
+// Listening detail, playlists, playback health and places: from raw rows only (a time range is picked).
+// Play rows carry end ('complete' | 'skip' | 'exit'), pos (seconds in when it stopped) and dur from 12/22 on;
+// older rows have none and are left out of the rates rather than counted as skips.
+function detailModel(rows) {
+  const plays = rows.filter((r) => r.event === 'play');
+  const ended = plays.filter((r) => r.meta?.end);
+  const done = ended.filter((r) => r.meta.end === 'complete').length;
+  const skips = ended.filter((r) => r.meta.end === 'skip');
+  const label = (r) => r.meta?.artist ? `${r.meta.title || r.meta.v} · ${r.meta.artist}` : (r.meta?.title || r.meta?.v || '—');
+  const skipAt = (r) => { const d = +r.meta.dur || 0, p = +r.meta.pos || 0; if (!d) return 'unknown length';
+    const f = p / d; return f < 0.1 ? 'first 10%' : f < 0.25 ? '10-25%' : f < 0.5 ? '25-50%' : f < 0.75 ? '50-75%' : 'last 25%'; };
+  const secs = plays.map((r) => +r.meta?.seconds || 0).filter((n) => n > 0);
+  // Repeat plays: the same listener (account, else visitor id) playing the same song more than once.
+  const per = new Map();
+  for (const r of plays) { const who = r.user_id || r.meta?.vid || r.session; if (!who || !r.meta?.v) continue;
+    const k = who + '|' + r.meta.v; const c = per.get(k) || { n: 0, r }; c.n++; per.set(k, c); }
+  const rep = new Map();
+  for (const { n, r } of per.values()) if (n > 1) { const l = label(r); rep.set(l, (rep.get(l) || 0) + (n - 1)); }
+  const pl = rows.filter((r) => r.event === 'playlist');
+  const pb = rows.filter((r) => r.event === 'pb');
+  const bg = pb.filter((r) => r.meta?.k === 'bg_ok' || r.meta?.k === 'bg_stopped');
+  const bgKey = (r) => `${r.os || '?'} · ${r.browser || '?'}${r.meta?.native ? ' (desktop app)' : ''}`;
+  const bgStop = new Map(), bgAll = new Map();
+  for (const r of bg) { const k = bgKey(r); bgAll.set(k, (bgAll.get(k) || 0) + 1); if (r.meta.k === 'bg_stopped') bgStop.set(k, (bgStop.get(k) || 0) + 1); }
+  const anonV = rows.filter((r) => r.event === 'anon_visit');
+  return {
+    hasDetail: true,
+    endedN: ended.length, completeN: done, skipN: skips.length, exitN: ended.length - done - skips.length,
+    completePct: ended.length ? done / ended.length * 100 : null,
+    avgListen: secs.length ? Math.round(secs.reduce((a, b) => a + b, 0) / secs.length) : null,
+    skipAtPairs: tally(skips, null, skipAt),
+    skippedSongPairs: tally(skips, null, label),
+    completedSongPairs: tally(ended.filter((r) => r.meta.end === 'complete'), null, label),
+    repeatPairs: [...rep].sort((a, b) => b[1] - a[1]),
+    sourcePairs: tally(plays, null, (r) => r.meta?.source),
+    playlistAddPairs: tally(pl.filter((r) => r.meta?.a === 'add'), null, label),
+    playlistRemoveN: pl.filter((r) => r.meta?.a === 'remove').length,
+    playlistAddN: pl.filter((r) => r.meta?.a === 'add').length,
+    bgOkN: bg.length - bg.filter((r) => r.meta.k === 'bg_stopped').length,
+    bgStopN: bg.filter((r) => r.meta.k === 'bg_stopped').length,
+    bgStopPairs: [...bgAll].map(([k, n]) => [`${k}: ${bgStop.get(k) || 0} of ${n} stopped`, bgStop.get(k) || 0]).sort((a, b) => b[1] - a[1]),
+    stallPairs: tally(pb.filter((r) => r.meta?.k === 'stall'), null, (r) => `${r.os || '?'}${r.meta.hidden ? ' · in background' : ''}`),
+    errorPairs: tally(pb.filter((r) => r.meta?.k === 'error'), null, (r) => `code ${r.meta.code ?? '?'}${r.meta.hidden ? ' · in background' : ''}`),
+    cityPairs: tally(rows.filter((r) => r.city), null, (r) => [r.city, r.region, r.country].filter(Boolean).join(', ')),
+    anonVisitN: anonV.length,
+    anonVisitorN: new Set(anonV.map((r) => r.meta?.vid).filter(Boolean)).size,
+    anonPagesAvg: anonV.length ? (anonV.reduce((a, r) => a + (+r.meta?.pages || 0), 0) / anonV.length).toFixed(1) : null,
+  };
+}
+
 // Normalize the raw rows into the same view-model shape the RPC produces, so one renderer serves both paths.
 function modelFromRows(rows) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -929,6 +979,7 @@ function modelFromRows(rows) {
   return {
     ...filterBlockedModel(rows),
     ...acctNoticeModel(rows),
+    ...detailModel(rows),
     events: rows.length, eventsToday: todayN,
     visitors: vs.visitors, visitorsReturning: vs.returning, returningPct: vs.returningPct,
     sessions: ss.count, plays: plays.length, likes: likes.length, playsTotal: plays.length,
@@ -982,6 +1033,44 @@ function modelFromSummary(S) {
     heatGrid: heatGridFromCells(S.heatmap || []), rangeLabel: RANGE_H ? RANGE_H + 'h' : (S.cached_at ? 'all · as of ' + new Date(S.cached_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'all'),
   };
 }
+
+// Listening / playlists / playback health / places. The all-time view comes from a cached summary that
+// doesn't carry these, so it says how to see them instead of showing empty panels.
+function detailHTML(m) {
+  if (!m.hasDetail) return `<div class="panel" style="margin-top:14px"><h3>Listening detail, playlists, playback health</h3><div class="empty" style="padding:16px">Pick a time range above (not "all") to see skips, completions, repeat plays, playlist adds, where background playback stops, and cities.</div></div>`;
+  const pct = (v) => v == null ? '—' : v.toFixed(0) + '%';
+  const bgN = m.bgOkN + m.bgStopN;
+  return `
+    <div class="grid stats">
+      <div class="stat a"><div class="k">Completed</div><div class="v mono">${pct(m.completePct)}</div><div class="s">${num(m.completeN)} of ${num(m.endedN)} plays played to the end</div></div>
+      <div class="stat b"><div class="k">Skipped</div><div class="v mono">${num(m.skipN)}</div><div class="s">${num(m.exitN)} more stopped by closing the page</div></div>
+      <div class="stat c"><div class="k">Avg listen</div><div class="v mono">${m.avgListen == null ? '—' : fmtSecs(m.avgListen)}</div><div class="s">per play, pauses excluded</div></div>
+      <div class="stat d"><div class="k">Background stops</div><div class="v mono">${num(m.bgStopN)}<span style="font-size:14px;color:var(--muted);font-weight:400"> of ${num(bgN)}</span></div><div class="s">songs that stopped after leaving the page</div></div>
+    </div>
+    <div class="grid stats">
+      <div class="stat b"><div class="k">Signed-out visits</div><div class="v mono">${num(m.anonVisitN)}</div><div class="s">${num(m.anonVisitorN)} visitor${m.anonVisitorN === 1 ? "" : "s"} · ${m.anonPagesAvg ?? '—'} pages each</div></div>
+      <div class="stat a"><div class="k">Playlist adds</div><div class="v mono">${num(m.playlistAddN)}</div><div class="s">${num(m.playlistRemoveN)} removed</div></div>
+    </div>
+    <div class="grid cols3">
+      <div class="panel"><h3>Where skips happen <span class="n">share of the song</span></h3>${barList(m.skipAtPairs, 'gold')}</div>
+      <div class="panel"><h3>Most skipped songs</h3>${barList(m.skippedSongPairs, 'rose')}</div>
+      <div class="panel"><h3>Most finished songs</h3>${barList(m.completedSongPairs, 'green')}</div>
+    </div>
+    <div class="grid cols3">
+      <div class="panel"><h3>Repeat plays <span class="n">same listener, same song</span></h3>${barList(m.repeatPairs, 'rose')}</div>
+      <div class="panel"><h3>Where plays start</h3>${barList(m.sourcePairs, 'green')}</div>
+      <div class="panel"><h3>Added to playlists</h3>${barList(m.playlistAddPairs, 'gold')}</div>
+    </div>
+    <div class="grid cols3">
+      <div class="panel"><h3>Background playback <span class="n">stopped / left playing, by device</span></h3>${barList(m.bgStopPairs, 'rose')}</div>
+      <div class="panel"><h3>Stalls over 2 s</h3>${barList(m.stallPairs, 'gold')}</div>
+      <div class="panel"><h3>Player errors</h3>${barList(m.errorPairs)}</div>
+    </div>
+    <div class="grid cols">
+      <div class="panel"><h3>Cities</h3>${barList(m.cityPairs, 'green', 12)}</div>
+    </div>`;
+}
+function fmtSecs(n) { const m = Math.floor(n / 60), s = n % 60; return m ? `${m}:${String(s).padStart(2, '0')}` : `${s}s`; }
 
 function render(rows) {
   const bots = rows.filter((r) => isBotUA(r.user_agent));
@@ -1088,6 +1177,7 @@ ${acctNoticeCard(m)}
       <div class="panel"><h3>Top artists played</h3>${barList(m.artistPairs, 'green')}</div>
       <div class="panel"><h3>Searches, 0 results <span class="n">content gaps</span></h3>${barList(m.zeroSearchPairs, 'gold')}</div>
     </div>
+${detailHTML(m)}
 
     <div class="grid cols">
       <div class="panel"><h3>Most liked songs <span class="n">${num(m.likes)} likes</span></h3>${barList(m.likedSongPairs, 'rose')}</div>
@@ -1117,7 +1207,7 @@ ${acctNoticeCard(m)}
 }
 
 function renderTable() {
-  const kinds = ['all', 'play', 'nav', 'search', 'like', 'filter', 'blocked', 'load'];
+  const kinds = ['all', 'play', 'nav', 'search', 'like', 'playlist', 'pb', 'anon_visit', 'filter', 'blocked', 'load'];
   const chips = kinds.map((e) => `<button class="chip ${TABLE_FILTER === e ? 'on' : ''}" onclick="setTableFilter('${e}')">${e}${e === 'all' ? '' : ` <span class="chip-n">${num(LAST_ROWS.filter((r) => r.event === e).length)}</span>`}</button>`).join('');
   const rows = TABLE_FILTER === 'all' ? LAST_ROWS : LAST_ROWS.filter((r) => r.event === TABLE_FILTER);
   const recent = rows.slice(0, 80).map((r) => `<tr>

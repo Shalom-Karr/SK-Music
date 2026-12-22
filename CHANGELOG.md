@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.9.24 — 2026-12-22 (web)
+
+**Why the bump:** N.K. asked for detailed analytics: how many people use SK Music and exactly what they play,
+skip and finish, and where playback stops in the background (the Android tab-switch problem). Most of it was
+already in `zemer_analytics` and `/analytics`; this fills the gaps. No new database or table: every new field
+rides in the existing `meta` jsonb.
+
+**New events (buffered with the rest, flushed as one beacon; never a request per play)**
+- `play` now carries `dur` (real length), `pos` (seconds in when it stopped) and `end`: `complete` (stopped in
+  the last 5 s or past 95%), `skip`, or `exit` (the page closed mid-song). Rows from before today have no `end`
+  and are left out of the skip and completion rates.
+- `pb` (playback health): `bg_ok` / `bg_stopped` when a song that was playing as the page was hidden is still
+  playing / has stopped on return, with `away` and `stop_after` seconds; `stall` for a mid-song buffer over 2 s;
+  `error` with the YouTube error code. Each says whether the page was hidden and which player was in use.
+- `playlist`: `add` / `remove` with the song.
+
+**Signed-out visitors**
+- Their events are still dropped (the 12/15 Worker-limit fix stands). Each tab session now sends one
+  `anon_visit` summary (visitor id, pages seen, seconds on site), only after a real tap, key or scroll and only
+  when the page is hidden or closed, so crawlers that never interact are not counted and a person costs at most
+  one Worker request per visit. The Worker stores it with coarse geo (country, region, city) but no IP and no
+  account id, and drops an `anon_visit` that arrives inside a normal batch. The security gate's signed-out rate
+  limits already apply to `/a`.
+
+**Dashboard (`/analytics`, any time range except "all")**
+- Completed %, skipped, avg listen, background stops, signed-out visits, playlist adds/removes.
+- Where skips happen (share of the song), most skipped / most finished songs, repeat plays (same listener, same
+  song), where plays start, songs added to playlists.
+- Background playback stopped vs left playing by OS and browser, stalls over 2 s, player errors by code, cities.
+- The "all" view comes from the cached summary, which doesn't carry these, so it shows a hint to pick a range.
+- The raw event table gains `playlist`, `pb` and `anon_visit` filters.
+
 ## 1.9.23 — 2026-12-20 (web)
 
 **Why the bump:** the Now Playing control row (shuffle, previous, play/pause, next, repeat) needs ~370px, and

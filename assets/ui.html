@@ -1747,10 +1747,21 @@ function track(event, meta) {
 }
 // Signed-out visitors never reach the Worker (the /a beacon is a Worker route): their events are dropped.
 function anonVisitor() { try { return !loggedIn(); } catch { return true; } }
+// Signed-out visitors: their events are still dropped, but each tab session sends ONE "anon_visit" summary
+// (pages seen, seconds on site) when the page is hidden or closed, and only after a real tap, key or scroll,
+// so crawlers that never interact don't count and a person costs at most one Worker request per visit.
+let _anonSeen = false, _anonPages = 0; const _anonT0 = Date.now();
+for (const t of ["pointerdown", "keydown", "scroll"]) addEventListener(t, () => { _anonSeen = true; }, { once: true, passive: true });
+function anonSummary() {
+  _anonPages += _evBuf.filter((e) => e.event === "load" || e.event === "nav").length;
+  if (!_anonSeen || document.visibilityState !== "hidden") return;
+  try { if (sessionStorage.getItem("zw_av")) return; sessionStorage.setItem("zw_av", "1"); } catch { return; }
+  try { navigator.sendBeacon("/a", JSON.stringify([{ event: "anon_visit", path: location.pathname, ref: document.referrer, sid: SID, screen: SCREEN, meta: { vid: VID, pages: _anonPages, secs: Math.round((Date.now() - _anonT0) / 1000) } }])); } catch {}
+}
 function flushEvents() {
   if (_evTimer) { clearTimeout(_evTimer); _evTimer = null; }
+  if (anonVisitor()) { if (STATIC) anonSummary(); _evBuf.length = 0; return; }
   if (!_evBuf.length) return;
-  if (anonVisitor()) { _evBuf.length = 0; return; }
   const batch = _evBuf.splice(0, _evBuf.length);
   try { navigator.sendBeacon("/a", JSON.stringify(batch)); } catch { _evBuf = batch.concat(_evBuf); } // requeue on failure
 }
@@ -4334,6 +4345,7 @@ async function newPlaylistPrompt(then) {
 }
 async function addTrackToPlaylist(pid, t) {
   await sbRpc("add_to_playlist", { p_id: pid, p_video_id: t.videoId, p_title: t.title || null, p_artist: t.artist || null });
+  track("playlist", { a: "add", v: t.videoId, title: t.title || "", artist: t.artist || "" });
   invalidatePlaylists(); showToast("Added to playlist. ✓", 1800);
 }
 async function openUserPlaylist(pid, fromRoute) {
@@ -4393,7 +4405,7 @@ async function setPlaylistCover(pid, videoId) {
   openUserPlaylist(pid);
   showToast(videoId ? "Cover updated." : "Cover reset to the first song.", 1800);
 }
-async function removeFromUserPlaylist(pid, videoId) { await sbRpc("remove_from_playlist", { p_id: pid, p_video_id: videoId }); invalidatePlaylists(); openUserPlaylist(pid); }
+async function removeFromUserPlaylist(pid, videoId) { await sbRpc("remove_from_playlist", { p_id: pid, p_video_id: videoId }); track("playlist", { a: "remove", v: videoId }); invalidatePlaylists(); openUserPlaylist(pid); }
 /* ---- playlist sharing (public/private + shareable link) ---- */
 async function openPlaylistShareMenu(pid, ev) {
   ev && ev.stopPropagation();
@@ -5463,7 +5475,7 @@ window.onYouTubeIframeAPIReady = function () {
         else { ytStandby = e.target; standbyReady = true; cueNext(); } // may never fire for a videoless player — tick() also polls ytStandbyBoot into readiness
       },
       onStateChange(e) { adOnState(e.target, e.data); e.target === PB.yt ? onPlayback(e.data) : onStandbyState(e.data); },
-      onError(e) { if (e.target === PB.yt) onPlaybackError(); else { if (cued.id) cueDead.add(cued.id); cancelSwap(); } }, // 101/150 embed-disabled · 100 removed/private · 2/5 bad-id/html5; a dead cue is blacklisted so the handoff isn't retried against it
+      onError(e) { if (e.target === PB.yt) { try { const t = state.queue[state.qi]; track("pb", { k: "error", code: e.data, v: t ? t.videoId : "", hidden: document.visibilityState === "hidden", client: pbClient() }); } catch {} onPlaybackError(); } else { if (cued.id) cueDead.add(cued.id); cancelSwap(); } }, // 101/150 embed-disabled · 100 removed/private · 2/5 bad-id/html5; a dead cue is blacklisted so the handoff isn't retried against it
     },
   });
   PB.yt = mk("ytplayer", true);
@@ -5522,22 +5534,35 @@ function playFromNow(qid, i, source) { const q = queues.get(qid); if (!q) return
 let playSes = null;
 function playResume() { if (playSes && !playSes.since) playSes.since = Date.now(); }
 function playAccrue() { if (playSes && playSes.since) { playSes.played += Date.now() - playSes.since; playSes.since = 0; } }
-function playFinalize() {
+function playFinalize(why) {
   if (!playSes) return; playAccrue();
-  const secs = Math.round(playSes.played / 1000), dur = playSes.dur || 0;
-  if (secs >= 1) track("play", { v: playSes.v, title: playSes.title, artist: playSes.artist, seconds: secs, qualified: secs >= 30 || (dur > 0 && secs >= dur * 0.5), source: playSes.source, client: PB.local ? "web_local" : (PB.mode === "yt" ? "web_iframe" : "web_stream") });
+  const secs = Math.round(playSes.played / 1000), dur = Math.round(playSes.dur || 0), pos = Math.round(playSes.pos || 0);
+  // end: how the listen stopped. "exit" = the page closed mid-song; otherwise a stop within 5 s of the
+  // end (or past 95%) is a completed play and anything earlier is a skip, `pos` seconds in.
+  const end = why === "exit" ? "exit" : (dur > 0 && (pos >= dur - 5 || pos >= dur * 0.95)) ? "complete" : "skip";
+  if (secs >= 1) track("play", { v: playSes.v, title: playSes.title, artist: playSes.artist, seconds: secs, dur, pos, end, qualified: secs >= 30 || (dur > 0 && secs >= dur * 0.5), source: playSes.source, client: PB.local ? "web_local" : (PB.mode === "yt" ? "web_iframe" : "web_stream") });
   playSes = null;
 }
 function playBegin(t) { playFinalize(); playSes = { v: t.videoId, title: t.title || "", artist: t.artist || "", dur: t.durationSec || 0, source: state.playSource || "other", played: 0, since: 0 }; }
-addEventListener("pagehide", playFinalize); addEventListener("beforeunload", playFinalize); // flush the in-progress listen on exit
+addEventListener("pagehide", () => playFinalize("exit")); addEventListener("beforeunload", () => playFinalize("exit")); // flush the in-progress listen on exit
 // then flush the batched analytics — registered AFTER playFinalize so its final "play" event is in the buffer
 addEventListener("pagehide", flushEvents);
 // Backgrounding is NOT an exit: bank the accrued listen time and flush the buffer, but KEEP the
 // session alive — audio keeps playing in a hidden window (the whole point of the tray app) and a
 // destroyed session would stop counting the rest of the song. Real teardown is pagehide's job.
+// Playback health: did a song that was playing when the page was hidden keep playing? (feeds the Android
+// tab-switch stop). One `pb` event per hide/show cycle, buffered with the rest, never a request of its own.
+let _pbHide = null, _stallAt = 0;
+const pbClient = () => PB.local ? "web_local" : (PB.mode === "yt" ? "web_iframe" : "web_stream");
+function pbOnHide() { _pbHide = playSes && !PB.paused() ? { t: Date.now(), v: playSes.v, stopAt: 0 } : null; }
+function pbOnShow() {
+  const h = _pbHide; _pbHide = null; if (!h) return;
+  const away = Math.round((Date.now() - h.t) / 1000); if (away < 2) return;
+  track("pb", { k: h.stopAt ? "bg_stopped" : "bg_ok", v: h.v, away, stop_after: h.stopAt ? Math.round((h.stopAt - h.t) / 1000) : null, client: pbClient(), native: !!SK_NATIVE });
+}
 addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") { iosOnBackground(); playAccrue(); flushEvents(); }
-  else { iosOnForeground(); if (playSes && !PB.paused()) playResume(); bgOnShow(); }
+  if (document.visibilityState === "hidden") { iosOnBackground(); playAccrue(); pbOnHide(); flushEvents(); }
+  else { iosOnForeground(); if (playSes && !PB.paused()) playResume(); bgOnShow(); pbOnShow(); }
 });
 addEventListener("pageshow", iosOnForeground); // PWA restored from bfcache
 function playIndex(i, dir) {
@@ -6297,6 +6322,7 @@ function tick() {
     return;
   }
   const d = PB.dur(), c = PB.cur(), pct = d ? c / d : 0;
+  if (playSes && c > 0) { playSes.pos = c; if (d > 0) playSes.dur = d; } // skip position + real length for the play event
   el("nbProgress").style.width = (pct * 100) + "%";
   if (!seeking) { el("nbSeek").value = el("npSeek").value = el("mvSeek").value = Math.round(pct * 1000); paintSeek(el("nbSeek")); paintSeek(el("npSeek")); paintSeek(el("mvSeek")); }
   el("nbCur").textContent = el("npCur").textContent = el("mvCur").textContent = fmt(c);
@@ -6334,6 +6360,10 @@ function onPlayback(code) { // YT states: -1 unstarted · 0 ended · 1 playing �
   bgKeepPlaying(code);
   mvPaint(); // hide the picture the instant it stops PLAYING (paused/ended embeds draw YouTube's own suggestions)
   if (code === 3) setBuffering(true); else if (code === 1 || code === 2 || code === 0) setBuffering(false);
+  if (code === 2 && _pbHide && !_pbHide.stopAt && document.visibilityState === "hidden") _pbHide.stopAt = Date.now();
+  if (code === 3) { if (!_stallAt && playSes && (playSes.pos || 0) > 1) _stallAt = Date.now(); }
+  else if (code === 1 && _stallAt) { const ms = Date.now() - _stallAt; _stallAt = 0; if (ms > 2000 && playSes) track("pb", { k: "stall", v: playSes.v, ms, hidden: document.visibilityState === "hidden", client: pbClient() }); }
+  else _stallAt = 0;
   if (code === 1) {
     streamFails = 0; startTick(); if (PB.rate !== 1) PB.setRate(PB.rate); playResume(); // rate resets on each load
     // A broadcast doesn't wait for you: coming back from a real pause rejoins live rather than
