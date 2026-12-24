@@ -4628,11 +4628,14 @@ function followedReleases(nf) {
 }
 
 /* ============================ DETAIL ============================ */
-function showDetail() { for (const [t] of TABS) el("v-" + t).classList.remove("on"); el("v-detail").classList.add("on"); state.detailOpen = true; renderNav(); scrollTop(); }
+function showDetail() { state._savedScroll = { w: window.scrollY, m: document.querySelector("main")?.scrollTop || 0 }; for (const [t] of TABS) el("v-" + t).classList.remove("on"); el("v-detail").classList.add("on"); state.detailOpen = true; renderNav(); scrollTop(); }
 function detailBack() {
-  if (state.detailKind === "artist") return go("artists"); // an artist page's natural "up" is always the Artists tab
+  const saved = state._savedScroll; state._savedScroll = null;
+  const restore = () => { if (saved) requestAnimationFrame(() => { window.scrollTo(0, saved.w); document.querySelector("main")?.scrollTo(0, saved.m); }); };
+  if (state.detailKind === "artist") { go("artists"); restore(); return; } // an artist page's natural "up" is always the Artists tab
   if (history.state && history.state.d) return history.back(); // an in-app page is behind us — genuine "where you came from"
   go(state.detailKind === "playlist" || state.detailKind === "curated" ? "playlists" : state.detailKind === "podcast" ? "podcasts" : state.detailKind === "shiurim" ? "shiurim" : "home"); // deep-link entry (no in-app history): back must not leave the site — land on the section's natural tab
+  restore();
 }
 function renderDetailView(v) {
   secN = 0;
