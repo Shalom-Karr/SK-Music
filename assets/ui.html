@@ -4628,7 +4628,7 @@ function followedReleases(nf) {
 }
 
 /* ============================ DETAIL ============================ */
-function showDetail() { state._savedScroll = { w: window.scrollY, m: document.querySelector("main")?.scrollTop || 0 }; for (const [t] of TABS) el("v-" + t).classList.remove("on"); el("v-detail").classList.add("on"); state.detailOpen = true; renderNav(); scrollTop(); }
+function showDetail() { if (!state.detailOpen) state._savedScroll = { w: window.scrollY, m: document.querySelector("main")?.scrollTop || 0 }; for (const [t] of TABS) el("v-" + t).classList.remove("on"); el("v-detail").classList.add("on"); state.detailOpen = true; renderNav(); scrollTop(); }
 function detailBack() {
   const saved = state._savedScroll; state._savedScroll = null;
   const restore = () => { if (saved) requestAnimationFrame(() => { window.scrollTo(0, saved.w); document.querySelector("main")?.scrollTo(0, saved.m); }); };
