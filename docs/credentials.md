@@ -6,7 +6,7 @@ code (the Supabase **anon** key) is publishable and safe (see below).
 
 | Credential | Needed for | Required? | Where it lives |
 |---|---|---|---|
-| `CLOUDFLARE_API_TOKEN` | `wrangler deploy` | Yes (to deploy) | GitHub Actions secret |
+| `CLOUDFLARE_API_TOKEN` | `wrangler deploy`; the daily traffic check (needs **Account Analytics - Read** too) | Yes (to deploy) | GitHub Actions secret |
 | `GITHUB_TOKEN` | Fetching the catalog release | Auto (CI) | Provided by GitHub Actions |
 | `CF_ANALYTICS_TOKEN` | Cloudflare Web Analytics beacon | Optional | GitHub Actions secret |
 | `ZEMER_PARTNER_KEY` | Server-side Zemer calls (build + Worker), header `X-Zemer-Partner` | **Yes** (build fails without it) | GitHub Actions secret **and** Worker secret (`npx wrangler secret put ZEMER_PARTNER_KEY`) — see [zemer-partner.md](zemer-partner.md) |
