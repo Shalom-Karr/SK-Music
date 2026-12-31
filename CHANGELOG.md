@@ -1,5 +1,11 @@
 # Changelog
 
+## Web fix — 2026-12-31
+
+- Phone: a long name in the top bar (such as "Yerachmiel Begun & The Miami Boys Choir") no longer pushes the whole page
+  wider than the screen. The bar's title now shortens with "..."; the full name stays below it. The Play, Shuffle and
+  Share buttons go onto a second line on very small phones.
+
 ## 1.9.24 — 2026-12-22 (web)
 
 **Why the bump:** N.K. asked for detailed analytics: how many people use SK Music and exactly what they play,
